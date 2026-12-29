@@ -38,6 +38,7 @@
 #include <errno.h>
 #include <nuttx/debug.h>
 
+#include <syslog.h>
 #include <nuttx/arch.h>
 #include <nuttx/kmalloc.h>
 #include <nuttx/clock.h>
@@ -56,6 +57,10 @@
 
 #include "arm_internal.h"
 #include "hardware/stm32_pwr.h"
+#if defined(CONFIG_STM32_OTGHS_EXTERNAL_ULPI) && defined(CONFIG_STM32_OTGHS_USBHOST)
+#  include "hardware/stm32_rcc.h"
+#  define STM32_ULPI_HOST 1
+#endif
 #include "stm32_gpio.h"
 #include "stm32_otg.h"
 #include "stm32_usbhost.h"
@@ -3370,7 +3375,9 @@ static inline void stm32_gint_hprtisr(struct stm32_usbhost_s *priv)
 {
   uint32_t hprt;
   uint32_t newhprt;
+#ifndef STM32_ULPI_HOST
   uint32_t hcfg;
+#endif
 
   usbhost_vtrace1(OTG_VTRACE1_GINT_HPRT, 0);
 
@@ -3429,6 +3436,13 @@ static inline void stm32_gint_hprtisr(struct stm32_usbhost_s *priv)
 
           stm32_gint_connected(priv);
 
+#ifdef STM32_ULPI_HOST
+          /* ULPI runs at 60 MHz even for low and full speed devices. */
+
+          stm32_putreg(STM32_OTG_HFIR,
+                       (hprt & OTG_HPRT_PSPD_MASK) == OTG_HPRT_PSPD_HS ?
+                       7500 : 60000);
+#else
           /* Check the Host ConFiGuration register (HCFG) */
 
           hcfg = stm32_getreg(STM32_OTG_HCFG);
@@ -3489,6 +3503,7 @@ else if ((hprt & OTG_HPRT_PSPD_MASK) == OTG_HPRT_PSPD_HS)
     uinfo("USB OTG HS: High-speed device connected\n");
   }
 #endif
+#endif /* STM32_ULPI_HOST */
         }
     }
 
@@ -5078,6 +5093,50 @@ static void stm32_flush_rxfifo(void)
   up_udelay(3);
 }
 
+#ifdef STM32_ULPI_HOST
+static void stm32_ulpi_trace(const char *stage)
+{
+  syslog(LOG_NOTICE, "ULPI V4 %s DIR=%d STP=%d NXT=%d\n", stage,
+         stm32_gpioread(GPIO_OTG_HS_ULPI_DIR),
+         stm32_gpioread(GPIO_OTG_HS_ULPI_STP),
+         stm32_gpioread(GPIO_OTG_HS_ULPI_NXT));
+}
+
+static void stm32_ulpi_prepare(void)
+{
+  static const uint32_t pins[] =
+    {
+      GPIO_OTG_HS_ULPI_CK, GPIO_OTG_HS_ULPI_DIR, GPIO_OTG_HS_ULPI_NXT,
+      GPIO_OTG_HS_ULPI_D0, GPIO_OTG_HS_ULPI_D1, GPIO_OTG_HS_ULPI_D2,
+      GPIO_OTG_HS_ULPI_D3, GPIO_OTG_HS_ULPI_D4, GPIO_OTG_HS_ULPI_D5,
+      GPIO_OTG_HS_ULPI_D6, GPIO_OTG_HS_ULPI_D7
+    };
+  const uint32_t mask = GPIO_PORT_MASK | GPIO_PIN_MASK;
+
+  /* OTGHS is in reset. Let USB3300 bias STP; do not drive the bus. */
+
+  stm32_configgpio((GPIO_OTG_HS_ULPI_STP & mask) | GPIO_INPUT | GPIO_FLOAT);
+  for (unsigned int i = 0; i < sizeof(pins) / sizeof(pins[0]); i++)
+    {
+      stm32_configgpio((pins[i] & mask) | GPIO_INPUT | GPIO_FLOAT);
+    }
+
+  up_udelay(100);
+  stm32_ulpi_trace("reset-input");
+  up_mdelay(20);
+  stm32_ulpi_trace("reset-settled");
+  for (unsigned int i = 0; i < sizeof(pins) / sizeof(pins[0]); i++)
+    {
+      stm32_configgpio(pins[i]);
+    }
+
+  stm32_ulpi_trace("reset-AF");
+  stm32_configgpio(GPIO_OTG_HS_ULPI_STP);
+  up_udelay(100);
+  stm32_ulpi_trace("reset-AF-STP");
+}
+#endif
+
 /****************************************************************************
  * Name: stm32_vbusdrive
  *
@@ -5153,12 +5212,20 @@ static void stm32_host_initialize(struct stm32_usbhost_s *priv)
 
   regval  = stm32_getreg(STM32_OTG_HCFG);
   regval &= ~OTG_HCFG_FSLSPCS_MASK;
+#ifndef STM32_ULPI_HOST
   regval |= OTG_HCFG_FSLSPCS_FS48MHz;
+#endif
   stm32_putreg(STM32_OTG_HCFG, regval);
 
   /* Reset the host port */
 
+#ifndef STM32_ULPI_HOST
   stm32_portreset(priv);
+#else
+  /* Power before enumeration; the root port reset follows attachment. */
+
+  stm32_vbusdrive(priv, false);
+#endif
 
   /* Clear the FS-/LS-only support bit in the HCFG register */
 
@@ -5211,6 +5278,9 @@ static void stm32_host_initialize(struct stm32_usbhost_s *priv)
    * mode.
    */
 
+#ifdef STM32_ULPI_HOST
+  stm32_ulpi_trace("before-vbus");
+#endif
   stm32_vbusdrive(priv, true);
 
   /* Enable host interrupts */
@@ -5363,6 +5433,14 @@ stm32_putreg(STM32_OTG_GUSBCFG, regval);
         }
     }
 
+#ifdef STM32_ULPI_HOST
+  if (timeout == STM32_READY_DELAY)
+    {
+      syslog(LOG_ERR, "ULPI: AHB idle timeout %08lx\n", (unsigned long)regval);
+      return -ETIMEDOUT;
+    }
+#endif
+
   /* Then perform the core soft reset. */
 
   stm32_putreg(STM32_OTG_GRSTCTL, OTG_GRSTCTL_CSRST);
@@ -5375,10 +5453,21 @@ stm32_putreg(STM32_OTG_GUSBCFG, regval);
         }
     }
 
+#ifdef STM32_ULPI_HOST
+  if (timeout == STM32_READY_DELAY)
+    {
+      syslog(LOG_ERR, "ULPI: core reset timeout %08lx\n", (unsigned long)regval);
+      return -ETIMEDOUT;
+    }
+#endif
+
   /* Wait for 3 PHY Clocks */
 
   up_udelay(3);
 
+#ifdef STM32_ULPI_HOST
+  stm32_ulpi_trace("core-reset-done");
+#endif
   /* Deactivate the power down */
   regval = stm32_getreg(STM32_OTG_GCCFG);
 
@@ -5415,6 +5504,17 @@ stm32_putreg(STM32_OTG_GUSBCFG, regval);
   stm32_putreg(STM32_OTG_GUSBCFG, regval);
   up_mdelay(50);
 
+#ifdef STM32_ULPI_HOST
+  if (!(stm32_getreg(STM32_OTG_GINTSTS) & OTG_GINTSTS_CMOD))
+    {
+      syslog(LOG_ERR, "ULPI: host mode not active\n");
+      return -EIO;
+    }
+#endif
+
+#ifdef STM32_ULPI_HOST
+  stm32_ulpi_trace("host-mode");
+#endif
   /* Initialize host mode and return success */
 
   stm32_host_initialize(priv);
@@ -5604,8 +5704,16 @@ struct usbhost_connection_s *stm32_otghostulpi_initialize(int controller)
   regval |= STM32_PWR_CR3_USB33DEN;
   stm32_putreg(STM32_PWR_CR3, regval);
 
-  while ((stm32_getreg(STM32_PWR_CR3) & STM32_PWR_CR3_USB33RDY) == 0)
+  for (unsigned int n = 0;
+       !(stm32_getreg(STM32_PWR_CR3) & STM32_PWR_CR3_USB33RDY); n++)
     {
+      if (n >= 10000)
+        {
+          syslog(LOG_ERR, "USBHS: USB33RDY timeout\n");
+          return NULL;
+        }
+
+      up_udelay(10);
     }
 
   /* Alternate function pin configuration.  Here we assume that:
@@ -5631,6 +5739,7 @@ struct usbhost_connection_s *stm32_otghostulpi_initialize(int controller)
    * *Pins may vary from device-to-device.
    */
 
+#ifndef STM32_ULPI_HOST
   /* Configure ULPI alternate function pins */
 
   stm32_configgpio(GPIO_OTG_HS_ULPI_CK);
@@ -5646,9 +5755,7 @@ struct usbhost_connection_s *stm32_otghostulpi_initialize(int controller)
   stm32_configgpio(GPIO_OTG_HS_ULPI_NXT);
   stm32_configgpio(GPIO_OTG_HS_ULPI_STP);
 
-  /* Reset external ULPI */
-
-  //stm32_usbulpireset((struct usbdev_s *) priv);
+#endif
 
   /* SOF output pin configuration is configurable */
 
@@ -5656,9 +5763,64 @@ struct usbhost_connection_s *stm32_otghostulpi_initialize(int controller)
   stm32_configgpio(GPIO_OTG_SOF);
 #endif
 
-  /* Initialize the USB OTG FS core */
+#ifdef STM32_ULPI_HOST
+  /* Reset the controller, not the external PHY. Retry a stuck handshake
+   * once, never an empty port alone.
+   */
 
+  for (unsigned int attempt = 1; attempt <= 2; attempt++)
+    {
+      modifyreg32(STM32_RCC_AHB1RSTR, 0, RCC_AHB1RSTR_OTGHSRST);
+      up_udelay(10);
+      stm32_ulpi_prepare();
+      modifyreg32(STM32_RCC_AHB1RSTR, RCC_AHB1RSTR_OTGHSRST, 0);
+      stm32_ulpi_trace("released");
+      up_mdelay(10);
+      syslog(LOG_NOTICE, "ULPI: attempt %u DIR=%d STP=%d NXT=%d\n",
+             attempt, stm32_gpioread(GPIO_OTG_HS_ULPI_DIR),
+             stm32_gpioread(GPIO_OTG_HS_ULPI_STP),
+             stm32_gpioread(GPIO_OTG_HS_ULPI_NXT));
+      if (stm32_hw_initialize(priv) < 0)
+        {
+          if (attempt == 2)
+            {
+              return NULL;
+            }
+
+          continue;
+        }
+
+      regval = stm32_getreg(STM32_OTG_HPRT);
+      syslog(LOG_NOTICE, "ULPI: HPRT=%08lx HCFG=%08lx GUSBCFG=%08lx "
+             "DIR=%d STP=%d NXT=%d\n", (unsigned long)regval,
+             (unsigned long)stm32_getreg(STM32_OTG_HCFG),
+             (unsigned long)stm32_getreg(STM32_OTG_GUSBCFG),
+             stm32_gpioread(GPIO_OTG_HS_ULPI_DIR),
+             stm32_gpioread(GPIO_OTG_HS_ULPI_STP),
+             stm32_gpioread(GPIO_OTG_HS_ULPI_NXT));
+      if (regval & (OTG_HPRT_POCA | OTG_HPRT_POCCHNG))
+        {
+          stm32_vbusdrive(priv, false);
+          syslog(LOG_ERR, "ULPI: overcurrent, port off\n");
+          return NULL;
+        }
+
+      if ((regval & OTG_HPRT_PCSTS) ||
+          !stm32_gpioread(GPIO_OTG_HS_ULPI_DIR) ||
+          !stm32_gpioread(GPIO_OTG_HS_ULPI_STP))
+        {
+          break;
+        }
+
+      stm32_vbusdrive(priv, false);
+      if (attempt == 2)
+        {
+          return NULL;
+        }
+    }
+#else
   stm32_hw_initialize(priv);
+#endif
 
   /* Attach USB host controller interrupt handler */
 

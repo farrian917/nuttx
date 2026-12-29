@@ -696,7 +696,12 @@
 #define GPIO_OTG_HS_ULPI_D5  (GPIO_OTG_HS_ULPI_D5_0|GPIO_SPEED_100MHz) /* PB12 */
 #define GPIO_OTG_HS_ULPI_D6  (GPIO_OTG_HS_ULPI_D6_0|GPIO_SPEED_100MHz) /* PB13 */
 #define GPIO_OTG_HS_ULPI_D7  (GPIO_OTG_HS_ULPI_D7_0|GPIO_SPEED_100MHz) /* PB5 */
-#define GPIO_OTG_HS_ULPI_DIR (GPIO_OTG_HS_ULPI_DIR_2|GPIO_SPEED_100MHz) /* PI11 */
+/* Diagnostic: bias PI11 low if USB3300 DIR is high impedance at startup.
+ * Leave the pin in alternate-function mode; only the PHY drives DIR.
+ */
+
+#define GPIO_OTG_HS_ULPI_DIR (GPIO_OTG_HS_ULPI_DIR_2 | GPIO_SPEED_100MHz | \
+                              GPIO_PULLDOWN) /* PI11 */
 #define GPIO_OTG_HS_ULPI_NXT (GPIO_OTG_HS_ULPI_NXT_1|GPIO_SPEED_100MHz) /* PC3 */
 #define GPIO_OTG_HS_ULPI_STP (GPIO_OTG_HS_ULPI_STP_0|GPIO_SPEED_100MHz) /* PC0 */
 
