@@ -261,6 +261,10 @@ static void fat_shared_reset_cursors(FAR struct fat_mountpt_s *fs,
 {
   FAR struct fat_file_s *ff;
 
+  fs_heap_free(shared->s_seek);
+  shared->s_seek = NULL;
+  shared->s_step = 0;
+
   for (ff = fs->fs_head; ff != NULL; ff = ff->ff_next)
     {
       if (ff->ff_shared == shared)
@@ -325,6 +329,7 @@ static int fat_shared_release(FAR struct fat_mountpt_s *fs,
   startcluster = shared->s_startcluster;
   pending      = shared->s_pending;
 
+  fs_heap_free(shared->s_seek);
   fs_heap_free(shared);
 
   if (pending && startcluster >= 2)
@@ -842,6 +847,7 @@ static int fat_close(FAR struct file *filep)
 
       if (--shared->s_refs == 0)
         {
+          fs_heap_free(shared->s_seek);
           fs_heap_free(shared);
         }
     }
@@ -1007,6 +1013,32 @@ static int fat_get_sectors(FAR struct file *filep, bool read)
 
   /* Traverse the existing chain */
 
+  /* Large archives repeatedly seek using independent handles. Cache only
+   * verified FAT links, never assume contiguous storage. Hold fs_lock for
+   * both lookup and insertion; a failed allocation leaves normal traversal.
+   */
+
+  if (read && num_clu >= 1024 && new_num_clu <= num_clu && cluster >= 2)
+    {
+      if (shared->s_step == 0)
+        {
+          shared->s_step = 1u + (num_clu - 1u) / 4096u;
+          shared->s_seek = fs_heap_zalloc(4096 * sizeof(uint32_t));
+        }
+
+      if (shared->s_seek != NULL)
+        {
+          unsigned int step = shared->s_step;
+          unsigned int slot = (new_num_clu - 1) / step;
+          if (slot < 4096 && slot * step + 1 > (unsigned int)num_traversed &&
+              shared->s_seek[slot] >= 2)
+            {
+              cluster = shared->s_seek[slot];
+              num_traversed = slot * step + 1;
+            }
+        }
+    }
+
   for (i = num_traversed; i < num_clu && i < new_num_clu; i++)
     {
       cluster = fat_getcluster(fs, cluster);
@@ -1016,6 +1048,12 @@ static int fat_get_sectors(FAR struct file *filep, bool read)
       if (cluster < 2 || cluster >= fs->fs_nclusters + 2)
         {
           return -EIO;
+        }
+
+      if (read && shared->s_seek != NULL && i % shared->s_step == 0 &&
+          i / shared->s_step < 4096)
+        {
+          shared->s_seek[i / shared->s_step] = cluster;
         }
     }
 

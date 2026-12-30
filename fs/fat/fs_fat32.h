@@ -926,6 +926,8 @@ struct fat_shared_s
   off_t    s_dirsector;               /* Sector containing the directory entry */
   off_t    s_size;                    /* Size of the file in bytes */
   off_t    s_startcluster;            /* Start cluster of file on media */
+  FAR uint32_t *s_seek;               /* Optional sparse FAT chain index */
+  unsigned int s_step;                /* Clusters between checkpoints */
 };
 
 /* This structure represents on open file under the mountpoint.  An instance
