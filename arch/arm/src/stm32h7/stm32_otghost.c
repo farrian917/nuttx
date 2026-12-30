@@ -2425,7 +2425,7 @@ static int stm32_out_asynch(struct stm32_usbhost_s *priv, int chidx,
 static void stm32_gint_wrpacket(struct stm32_usbhost_s *priv,
                                 uint8_t *buffer, int chidx, int buflen)
 {
-  uint32_t *src;
+  const volatile uint8_t *src;
   uint32_t fifo;
   int buflen32;
 
@@ -2441,10 +2441,16 @@ static void stm32_gint_wrpacket(struct stm32_usbhost_s *priv,
 
   /* Transfer all of the data into the Tx FIFO */
 
-  src = (uint32_t *)buffer;
-  for (; buflen32 > 0; buflen32--)
+  src = buffer;
+  for (int i = 0; i < buflen32; i++)
     {
-      uint32_t data = *src++;
+      uint32_t data = 0;
+      int bytes = MIN(4, buflen - 4 * i);
+      for (int j = 0; j < bytes; j++)
+        {
+          data |= (uint32_t)*src++ << (8 * j);
+        }
+
       stm32_putreg(fifo, data);
     }
 
@@ -3044,7 +3050,7 @@ static inline void stm32_gint_sofisr(struct stm32_usbhost_s *priv)
 
 static inline void stm32_gint_rxflvlisr(struct stm32_usbhost_s *priv)
 {
-  uint32_t *dest;
+  volatile uint8_t *dest;
   uint32_t grxsts;
   uint32_t intmsk;
   uint32_t hcchar;
@@ -3087,13 +3093,23 @@ static inline void stm32_gint_rxflvlisr(struct stm32_usbhost_s *priv)
           {
             /* Transfer the packet from the Rx FIFO into the user buffer */
 
-            dest   = (uint32_t *)priv->chan[chidx].buffer;
+            dest   = priv->chan[chidx].buffer;
             fifo   = STM32_OTG_DFIFO_HCH(0);
             bcnt32 = (bcnt + 3) >> 2;
 
             for (i = 0; i < bcnt32; i++)
               {
-                *dest++ = stm32_getreg(fifo);
+                /* FIFO reads are words; the destination may be unaligned
+                 * and the final word may contain fewer than four bytes.
+                 */
+
+                uint32_t word = stm32_getreg(fifo);
+                int bytes = MIN(4, bcnt - 4 * i);
+                while (bytes-- > 0)
+                  {
+                    *dest++ = (uint8_t)word;
+                    word >>= 8;
+                  }
               }
 
             stm32_pktdump("Received", priv->chan[chidx].buffer, bcnt);

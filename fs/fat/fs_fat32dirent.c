@@ -1158,15 +1158,16 @@ static int fat_path2dirname(FAR const char **path,
        *   - we are creating file on NuttX -> write it as short file name
        */
 
-      if (strlen((FAR const char *)dirinfo->fd_lfname) <= DIR_MAXFNAME)
+      if (strlen((FAR const char *)dirinfo->fd_lfname) <= DIR_MAXFNAME + 1)
         {
           /* Get short file name for given path */
 
-          char name[DIR_MAXFNAME];
-          FAR const char *tmp;
+          /* The on-disk alias excludes the dot. Parse the terminated
+           * component directly: 8.3 needs 12 characters plus the NUL.
+           */
 
-          memcpy(name, dirinfo->fd_lfname, DIR_MAXFNAME);
-          tmp = (FAR const char *)name;
+          FAR const char *tmp = (FAR const char *)dirinfo->fd_lfname;
+
           if (fat_parsesfname(&tmp, dirinfo, NULL) != OK)
             {
               /* The name fits the short form's length but cannot be
