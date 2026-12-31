@@ -98,6 +98,7 @@
 MEMORY
 {
   itcm  (rwx) : ORIGIN = 0x00000000, LENGTH =   64K
+  ce_ram (rw) : ORIGIN = 0xc1a00000, LENGTH = 2048K
   flash (rx)  : ORIGIN = 0x08000000, LENGTH = 2048K
   dtcm1 (rwx) : ORIGIN = 0x20000000, LENGTH =   64K
   dtcm2 (rwx) : ORIGIN = 0x20010000, LENGTH =   64K
@@ -131,6 +132,14 @@ SECTIONS
         _etext = ABSOLUTE(.);
     } > flash
 
+    /* CE C++ objects belong to the launcher, not to the first boot task. */
+    .ce_init :
+    {
+        ce_init_start = .;
+        KEEP(*fo2_native*.o(.init_array.* .init_array))
+        ce_init_end = .;
+    } > flash
+
     .init_section :
     {
         _sinit = ABSOLUTE(.);
@@ -156,12 +165,31 @@ SECTIONS
     .data :
     {
         _sdata = ABSOLUTE(.);
-        *(.data .data.*)
+        EXCLUDE_FILE (*fo2_native*.o) *(.data .data.*)
         *(.gnu.linkonce.d.*)
         CONSTRUCTORS
         . = ALIGN(4);
         _edata = ABSOLUTE(.);
     } > sram AT > flash
+
+    /* CE owns the gap between the SDRAM heap and LTDC. Do not touch
+     * either section until FMC has been initialized by arm_addregion(). */
+    .ce_data :
+    {
+        ce_data = .;
+        *fo2_native*.o(.data .data.*)
+        . = ALIGN(32);
+        ce_data_end = .;
+    } > ce_ram AT > flash
+    ce_load = LOADADDR(.ce_data);
+    .ce_bss (NOLOAD) :
+    {
+        ce_begin = .;
+        *fo2_native*.o(.bss .bss.* COMMON)
+        . = ALIGN(32);
+        ce_end = .;
+    } > ce_ram
+    ASSERT(ce_end <= 0xc1c00000, "CE overlaps LTDC")
 
     .bss :
     {

@@ -1,13 +1,16 @@
 # mthCoreH743-v1 fo2 storage
 
-In the dual-controller profile, SDMMC2 (host slot 1) remains `/dev/mmcsd0`
+The `fo2` profile uses only SDMMC2 (host slot 0, four-bit memory mode).
+`fallout2` opens `/mnt/fallout2` on `/dev/mmcsd0p0`. SDMMC1 is disabled;
+eMMC data and saves are not mounted, copied or synchronized.
+
+In an optional dual-controller build, SDMMC2 (host slot 1) remains `/dev/mmcsd0`
 with its original microSD partition. Use memory mode, not SDIO
 function-interrupt mode. The driver advertises 4-bit capability only with
 the board opt-in. The SDMMC1 eMMC is `/dev/emmc0`, writable user area.
 Only bounded sector I/O is exposed; no raw ioctl or partition switch.
-The fo2 profile mounts FAT at `/emmc` on launch. Game data and saves use
-`/emmc/fallout2`. No automatic format, copy or fallback. To use the SD
-copy explicitly run `fallout2 /mnt/fallout2`. Keep external CMD/CLK and nRST pull-ups.
+With both devices enabled, `fallout2 /emmc/fallout2` explicitly selects
+the eMMC copy. Keep external CMD/CLK and nRST pull-ups.
 
 Boot compares the last 8 KiB and stable EXT_CSD bytes across bus settings.
 The module schematic limits SDMMC1 to DAT0-DAT3. Identification and the

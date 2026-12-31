@@ -304,7 +304,7 @@
 
 #define STM32_SDMMC_CLKCR_EDGE      STM32_CLKCR_RISINGEDGE
 
-#if defined(CONFIG_STM32_SDMMC1) && defined(CONFIG_STM32_SDMMC2)
+#if defined(CONFIG_STM32_SDMMC2) && !defined(CONFIG_SDMMC2_SDIO_MODE)
 #  define BOARD_SDMMC2_4BIT 1
 #endif
 
@@ -436,6 +436,12 @@
 #  elif FMC_SDCLK_FREQUENCY < 120000000
 #    warning "The current FMC SDRAM settings may not be optimal for a lower FMC_SDCLK frequency"
 #  endif
+#endif
+
+/* Older combined builds use a fixed SRAM2 tile cache without Kconfig. */
+#if defined(CONFIG_GAMES_FALLOUT2) && defined(CONFIG_GAMES_SEGA_GENESIS) && \
+    !defined(CONFIG_GAMES_SEGA_GENESIS_CACHE_SIZE)
+#  define BOARD_SRAM123_HEAP_SIZE 0x20000
 #endif
 
 /* BOARD_SDRAM1_SIZE - With ltdc enabled, we reserve the last 2M
