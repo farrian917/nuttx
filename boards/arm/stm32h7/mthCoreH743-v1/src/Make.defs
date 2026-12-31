@@ -34,11 +34,11 @@ ifeq ($(CONFIG_BOARDCTL),y)
 CSRCS += stm32_appinitialize.c
 endif
 
-ifeq ($(CONFIG_STM32_SDMMC1),y)
-CSRCS += stm32_sdmmc.c
+ifeq ($(CONFIG_STM32_SDMMC1)$(CONFIG_STM32_SDMMC2),yy)
+CSRCS += stm32_emmc.c
 endif
 
-ifeq ($(CONFIG_STM32_SDMMC2),y)
+ifneq ($(filter y,$(CONFIG_STM32_SDMMC1) $(CONFIG_STM32_SDMMC2)),)
 CSRCS += stm32_sdmmc.c
 endif
 

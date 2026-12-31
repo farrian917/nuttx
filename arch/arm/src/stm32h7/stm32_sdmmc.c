@@ -2015,6 +2015,15 @@ static sdio_capset_t stm32_capabilities(struct sdio_dev_s *dev)
       caps |= SDIO_CAPS_1BIT_ONLY;
     }
 
+#if defined(CONFIG_STM32_SDMMC2) && defined(BOARD_SDMMC2_4BIT)
+  /* The upper half negotiates ACMD6 only for advertised bus widths. */
+
+  if (!priv->onebit && priv->base == STM32_SDMMC2_BASE)
+    {
+      caps |= SDIO_CAPS_4BIT;
+    }
+#endif
+
   caps |= SDIO_CAPS_DMABEFOREWRITE;
 
 #if defined(CONFIG_STM32_SDMMC_IDMA)

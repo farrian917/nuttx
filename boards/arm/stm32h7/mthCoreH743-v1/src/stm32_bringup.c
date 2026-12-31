@@ -123,6 +123,7 @@ int stm32_bringup(void)
 
   UNUSED(ret);
 
+#ifndef CONFIG_STM32_SDMMC1
   stm32_configgpio(GPIO_SDMMC1_D1_FLOAT);
   stm32_configgpio(GPIO_SDMMC1_D2_FLOAT);
   stm32_configgpio(GPIO_SDMMC1_D3_FLOAT);
@@ -130,6 +131,7 @@ int stm32_bringup(void)
   stm32_configgpio(GPIO_SDMMC1_D5_FLOAT);
   stm32_configgpio(GPIO_SDMMC1_D6_FLOAT);
   stm32_configgpio(GPIO_SDMMC1_D7_FLOAT);
+#endif
 
 
 
@@ -164,6 +166,14 @@ int stm32_bringup(void)
       syslog(LOG_ERR,
              "ERROR: Failed to initialize MMC/SD driver: %d\n", ret);
     }
+
+#ifdef HAVE_EMMC_RO
+  int emmc = stm32_emmc_initialize();
+  if (emmc < 0)
+    {
+      syslog(LOG_ERR, "eMMC offline: %d\n", emmc);
+    }
+#endif
 
   // ret = mkfatfs("/dev/mmcsd0", NULL);
 
