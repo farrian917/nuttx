@@ -217,7 +217,19 @@ int stm32_dma2d_l8rgb888(FAR const uint8_t *src,
                          FAR const uint32_t *clut);
 #endif
 
-int stm32_dma2d_t2gen_copy_l8x2(const void *src, void *dst,
+/**
+ * @brief Copy pairs of L8 indices as raw RGB565 words.
+ *
+ * After START, prepare(arg) may fill a separate buffer in the calling
+ * task. It must not block, reenter DMA2D or touch the active buffers.
+ * The driver retains the mutex until transfer completion or DMA error.
+ */
+int stm32_dma2d_genesis_pipeline(const void *src, void *dst,
+                                 unsigned src_stride, unsigned dst_stride,
+                                 unsigned width_bytes, unsigned height,
+                                 void (*prepare)(void *), void *arg);
+
+int stm32_dma2d_genesis_copy_l8x2(const void *src, void *dst,
                                   unsigned src_stride, unsigned dst_stride,
                                   unsigned width_bytes, unsigned height);
 

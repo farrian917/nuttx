@@ -172,6 +172,27 @@ SECTIONS
         _edata = ABSOLUTE(.);
     } > sram AT > flash
 
+    /* Generic tightly coupled sections. Leave the null page prefix free.
+     * Place the load image after .data to preserve _eronly startup copies.
+     */
+    .itcm 0x100 :
+    {
+        _sitcm = ABSOLUTE(.);
+        *(.itcm .itcm.*)
+        . = ALIGN(8);
+        _eitcm = ABSOLUTE(.);
+    } > itcm AT > flash
+    _fitcm = LOADADDR(.itcm);
+
+    .dtcm 0x2001c000 (NOLOAD) :
+    {
+        _sdtcm = ABSOLUTE(.);
+        *(.dtcm .dtcm.*)
+        . = ALIGN(32);
+        _edtcm = ABSOLUTE(.);
+    } > dtcm2
+    ASSERT(_edtcm <= ORIGIN(dtcm2) + LENGTH(dtcm2), "DTCM overflow")
+
     /* CE owns the gap between the SDRAM heap and LTDC. Do not touch
      * either section until FMC has been initialized by arm_addregion(). */
     .ce_data :
@@ -200,17 +221,6 @@ SECTIONS
         . = ALIGN(4);
         _ebss = ABSOLUTE(.);
     } > sram
-
-    .t2_tile_cache (NOLOAD) :
-    {
-        . = ALIGN(32);
-        _st2_tile_cache = ABSOLUTE(.);
-        KEEP(*(.t2_tile_cache))
-        . = ALIGN(32);
-        _et2_tile_cache = ABSOLUTE(.);
-    } > sram2
-
-    ASSERT(SIZEOF(.t2_tile_cache) <= LENGTH(sram2), "T2 tile cache exceeds SRAM2")
 
     /* Emit the the D3 power domain section for locating BDMA data
      *

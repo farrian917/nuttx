@@ -159,10 +159,27 @@ static inline void stm32_tcmenable(void)
 
   UP_MB();
 
-#ifdef CONFIG_ARMV7M_ITCM
-  /* Copy TCM code from flash to ITCM */
+#ifdef BOARD_TCM_SECTIONS
+  /* Before caches and interrupts, install the board's hot code and clear
+   * CPU-only storage. Volatile writes avoid calling libc during reset.
+   */
 
-#warning Missing logic
+  extern const uint32_t _fitcm[];
+  extern uint32_t _sitcm[], _eitcm[], _sdtcm[], _edtcm[];
+  const uint32_t *load = _fitcm;
+  volatile uint32_t *dst;
+
+  for (dst = _sitcm; dst < _eitcm; dst++)
+    {
+      *dst = *load++;
+    }
+
+  for (dst = _sdtcm; dst < _edtcm; dst++)
+    {
+      *dst = 0;
+    }
+
+  __asm__ volatile ("dsb sy\n\tisb sy" ::: "memory");
 #endif
 }
 #endif

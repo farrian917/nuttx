@@ -412,7 +412,11 @@ void arm_addregion(void)
 #ifdef HAVE_DTCM
   if (mm_regions < CONFIG_MM_REGIONS)
     {
+#ifdef BOARD_DTCM_HEAP_SIZE
+      addregion(DTCM_START, BOARD_DTCM_HEAP_SIZE, "DTCM");
+#else
       addregion (DTCM_START, DTCM_END - DTCM_START, "DTCM");
+#endif
       mm_regions++;
     }
 #endif

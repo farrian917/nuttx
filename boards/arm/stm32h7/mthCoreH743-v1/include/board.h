@@ -438,6 +438,25 @@
 #  endif
 #endif
 
+#ifdef CONFIG_GAMES_SEGA_GENESIS_TCM
+#  define BOARD_TCM_SECTIONS 1
+#  define BOARD_DTCM_HEAP_SIZE (112u * 1024u)
+#endif
+
+/* Keep the contiguous D2 heap below any fixed tile buffer. Its tail
+ * cannot be registered separately without another allocator region. */
+#if defined(CONFIG_GAMES_SEGA_GENESIS_CACHE_START) && \
+    CONFIG_GAMES_SEGA_GENESIS_CACHE_START != 0 && \
+    CONFIG_GAMES_SEGA_GENESIS_CACHE_SIZE > 0
+#  if CONFIG_GAMES_SEGA_GENESIS_CACHE_START < 0x30020000 || \
+      CONFIG_GAMES_SEGA_GENESIS_CACHE_START > \
+        (0x30040000 - CONFIG_GAMES_SEGA_GENESIS_CACHE_SIZE)
+#    error "Genesis tile cache must fit in SRAM2 or use heap address 0"
+#  endif
+#  define BOARD_SRAM123_HEAP_SIZE \
+     (CONFIG_GAMES_SEGA_GENESIS_CACHE_START - 0x30000000)
+#endif
+
 /* Older combined builds use a fixed SRAM2 tile cache without Kconfig. */
 #if defined(CONFIG_GAMES_FALLOUT2) && defined(CONFIG_GAMES_SEGA_GENESIS) && \
     !defined(CONFIG_GAMES_SEGA_GENESIS_CACHE_SIZE)
