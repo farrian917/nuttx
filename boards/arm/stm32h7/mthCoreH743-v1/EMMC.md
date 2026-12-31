@@ -1,11 +1,13 @@
 # mthCoreH743-v1 fo2 storage
 
 In the dual-controller profile, SDMMC2 (host slot 1) remains `/dev/mmcsd0`
-with its original microSD partition and save paths. Use memory mode, not SDIO
+with its original microSD partition. Use memory mode, not SDIO
 function-interrupt mode. The driver advertises 4-bit capability only with
-the board opt-in. The SDMMC1 eMMC is `/dev/emmc0`, read-only user area.
-There is no write, raw ioctl, partition switch or format path. No eMMC data
-is mounted or used by the game. Keep external CMD/CLK and nRST pull-ups.
+the board opt-in. The SDMMC1 eMMC is `/dev/emmc0`, writable user area.
+Only bounded sector I/O is exposed; no raw ioctl or partition switch.
+The fo2 profile mounts FAT at `/emmc` on launch. Game data and saves use
+`/emmc/fallout2`. No automatic format, copy or fallback. To use the SD
+copy explicitly run `fallout2 /mnt/fallout2`. Keep external CMD/CLK and nRST pull-ups.
 
 Boot compares the last 8 KiB and stable EXT_CSD bytes across bus settings.
 The module schematic limits SDMMC1 to DAT0-DAT3. Identification and the
@@ -16,6 +18,6 @@ Run `cat /dev/emmcbench` from NSH with microSD unmounted. For each device:
 `seq_us` times 128 consecutive 8 KiB reads (1 MiB); `rand_us` is the total
 for 128 dispersed 512-byte reads in the first 32 MiB. `check` is an untimed
 sample signature, not proof of full-media integrity. Times include the
-read-only eMMC driver's aligned staging copy. Empty blocks may be faster
+eMMC driver's aligned staging copy. Empty blocks may be faster
 than populated data. Run `python3 tests/emmc_ro.py` from this board folder
 on the host for command surface, switch and range checks.

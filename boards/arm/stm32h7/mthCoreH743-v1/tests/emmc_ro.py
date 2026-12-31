@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check board wiring, read-only command surface and sector range limits."""
+"""Check board wiring, user-area command surface and sector range limits."""
 from pathlib import Path
 import re, subprocess, tempfile
 board = Path(__file__).resolve().parents[1]
@@ -9,9 +9,10 @@ for i in range(4):
 driver = (board.parents[3] / 'arch/arm/src/stm32h7/stm32_sdmmc.c').read_text()
 assert 'caps |= SDIO_CAPS_4BIT;' in driver and 'BOARD_SDMMC2_4BIT' in pins
 src = (board / 'src/stm32_emmc.c').read_text()
-assert not re.search(r'\.write\s*=|\.ioctl\s*=|DMASEND|SENDSETUP', src)
-assert set(re.findall(r'MMC(?:SD)?_CMD(\d+)', src)) <= set('0 1 2 3 6 7 8 9 13 16 17 18 23'.split())
-assert 'SDIO_DMARECVSETUP' in src
+assert not re.search(r'\.ioctl\s*=', src)
+assert set(re.findall(r'MMC(?:SD)?_CMD(\d+)', src)) <= set('0 1 2 3 6 7 8 9 13 16 17 18 23 24 25'.split())
+assert 'SDIO_DMARECVSETUP' in src and 'SDIO_DMASENDSETUP' in src
+assert 'geo_writeenabled = true' in src and '.write = emmc_write' in src
 assert 'WIDBUS_D8' not in src and 'change_mode(183, 2)' not in src
 assert not re.search(r'GPIO_SDMMC1_D[4-7]', src + pins + (board / 'src/stm32_bringup.c').read_text())
 assert 'change_mode(183, 1)' in src and 'SDIO_WIDEBUS(g_host, true)' in src
@@ -30,4 +31,4 @@ with tempfile.TemporaryDirectory() as work:
     }"""
     subprocess.run(['cc','-xc','-','-o',work+'/test'],input=unit,text=True,check=True)
     subprocess.run([work+'/test'],check=True)
-print('PASS read-only eMMC limits and switch allowlist')
+print('PASS user-area eMMC limits and switch allowlist')

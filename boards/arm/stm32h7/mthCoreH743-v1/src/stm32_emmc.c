@@ -1,9 +1,9 @@
 /**
  * @file stm32_emmc.c
- * @brief Read-only SDMMC1 user-area driver for the soldered mcuCore eMMC.
+ * @brief Four-bit SDMMC1 user-area driver for the soldered mcuCore eMMC.
  *
  * SDMMC2 stays with the ordinary NuttX removable-card driver. No partition
- * selection, provisioning, erase, data-write or raw ioctl interface.
+ * selection, provisioning, erase or raw ioctl interface.
  */
 
 #include <nuttx/config.h>
@@ -129,10 +129,11 @@ static int change_mode(unsigned int index, unsigned int value)
   return ready();
 }
 
-/* CMD23 bounds multi-block reads; no open-ended streams. */
+/* CMD23 bounds multi-block transfers; no open-ended streams. */
 
-static int receive(uint32_t cmd, uint32_t lba, unsigned int count)
+static int transfer(uint32_t cmd, uint32_t lba, unsigned int count)
 {
+  bool writing = cmd == MMCSD_CMD24 || cmd == MMCSD_CMD25;
   int ret;
   int events;
   size_t len = count * 512;
@@ -149,7 +150,8 @@ static int receive(uint32_t cmd, uint32_t lba, unsigned int count)
 
   SDIO_BLOCKSETUP(g_host, 512, count);
   SDIO_WAITENABLE(g_host, EMMC_EVENTS, 500);
-  ret = SDIO_DMARECVSETUP(g_host, g_dma, len);
+  ret = writing ? SDIO_DMASENDSETUP(g_host, g_dma, len) :
+                  SDIO_DMARECVSETUP(g_host, g_dma, len);
   if (ret == 0)
     {
       ret = command(cmd, lba, NULL);
@@ -160,6 +162,13 @@ static int receive(uint32_t cmd, uint32_t lba, unsigned int count)
       events = SDIO_EVENTWAIT(g_host);
       if ((events & EMMC_EVENTS) == SDIOWAIT_TRANSFERDONE)
         {
+          if (writing)
+            {
+              /* DATAEND precedes completion of internal programming. */
+
+              return ready();
+            }
+
           up_invalidate_dcache((uintptr_t)g_dma, (uintptr_t)g_dma + len);
           return 0;
         }
@@ -172,8 +181,8 @@ static int receive(uint32_t cmd, uint32_t lba, unsigned int count)
   return ret;
 }
 
-static ssize_t emmc_read(struct inode *inode, unsigned char *dest,
-                         blkcnt_t first, unsigned int count)
+static ssize_t emmc_io(unsigned char *dest, const unsigned char *src,
+                       blkcnt_t first, unsigned int count)
 {
   unsigned int done = 0;
   int ret;
@@ -191,7 +200,16 @@ static ssize_t emmc_read(struct inode *inode, unsigned char *dest,
           n = EMMC_CHUNK;
         }
 
-      ret = receive(n == 1 ? MMCSD_CMD17 : MMCSD_CMD18, first + done, n);
+      if (src != NULL)
+        {
+          memcpy(g_dma, src + done * 512, n * 512);
+          ret = transfer(n == 1 ? MMCSD_CMD24 : MMCSD_CMD25, first + done, n);
+        }
+      else
+        {
+          ret = transfer(n == 1 ? MMCSD_CMD17 : MMCSD_CMD18, first + done, n);
+        }
+
       if (ret < 0)
         {
           g_online = false;
@@ -199,7 +217,11 @@ static ssize_t emmc_read(struct inode *inode, unsigned char *dest,
           return ret;
         }
 
-      memcpy(dest + done * 512, g_dma, n * 512);
+      if (dest != NULL)
+        {
+          memcpy(dest + done * 512, g_dma, n * 512);
+        }
+
       done += n;
     }
 
@@ -207,20 +229,34 @@ static ssize_t emmc_read(struct inode *inode, unsigned char *dest,
   return done == count ? (ssize_t)done : -EIO;
 }
 
+static ssize_t emmc_read(struct inode *inode, unsigned char *dest,
+                         blkcnt_t first, unsigned int count)
+{
+  return emmc_io(dest, NULL, first, count);
+}
+
+static ssize_t emmc_write(struct inode *inode, const unsigned char *src,
+                          blkcnt_t first, unsigned int count)
+{
+  return src == NULL ? -EINVAL : emmc_io(NULL, src, first, count);
+}
+
 static int emmc_geometry(struct inode *inode, struct geometry *geo)
 {
   CHECK(nxmutex_lock(&g_lock));
   memset(geo, 0, sizeof(*geo));
   geo->geo_available = g_online;
+  geo->geo_writeenabled = true;
   geo->geo_sectorsize = 512;
   geo->geo_nsectors = g_sectors;
   nxmutex_unlock(&g_lock);
   return 0;
 }
 
-static const struct block_operations g_ro =
+static const struct block_operations g_emmc =
 {
   .read = emmc_read,
+  .write = emmc_write,
   .geometry = emmc_geometry
 };
 
@@ -234,7 +270,7 @@ static int verify_bus(bool baseline, unsigned int mhz, uint8_t *ref)
       return -EIO;
     }
 
-  CHECK(receive(MMCSD_CMD18, g_sectors - EMMC_CHUNK, EMMC_CHUNK));
+  CHECK(transfer(MMCSD_CMD18, g_sectors - EMMC_CHUNK, EMMC_CHUNK));
   if (baseline)
     {
       memcpy(ref, g_dma, sizeof(g_dma));
@@ -244,7 +280,7 @@ static int verify_bus(bool baseline, unsigned int mhz, uint8_t *ref)
       return -EILSEQ;
     }
 
-  CHECK(receive(MMC_CMD8, 0, 1));
+  CHECK(transfer(MMC_CMD8, 0, 1));
   if (memcmp(&g_sectors, g_dma + 212, 4) != 0 ||
       memcmp(ref + sizeof(g_dma), g_dma + 192, 24) != 0)
     {
@@ -297,7 +333,7 @@ static int probe(uint8_t *ref)
   CHECK(ready());
   SDIO_CLOCK(g_host, CLOCK_MMC_TRANSFER);
   CHECK(command(MMCSD_CMD16, 512, NULL));
-  CHECK(receive(MMC_CMD8, 0, 1));
+  CHECK(transfer(MMC_CMD8, 0, 1));
   memcpy(&g_sectors, g_dma + 212, 4);
   types = g_dma[196];
   memcpy(ref + sizeof(g_dma), g_dma + 192, 24);
@@ -449,6 +485,6 @@ int stm32_emmc_initialize(void)
     }
 
   g_online = true;
-  CHECK(register_blockdriver("/dev/emmc0", &g_ro, 0444, NULL));
+  CHECK(register_blockdriver("/dev/emmc0", &g_emmc, 0660, NULL));
   return register_driver("/dev/emmcbench", &g_bench, 0444, NULL);
 }

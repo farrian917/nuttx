@@ -163,7 +163,7 @@ int stm32_bringup(void)
              "ERROR: Failed to initialize MMC/SD driver: %d\n", ret);
     }
 
-#ifdef HAVE_EMMC_RO
+#ifdef HAVE_EMMC
   int emmc = stm32_emmc_initialize();
   if (emmc < 0)
     {

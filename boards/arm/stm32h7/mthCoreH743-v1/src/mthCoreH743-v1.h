@@ -67,7 +67,7 @@
 
 #if defined(CONFIG_STM32_SDMMC1) && defined(CONFIG_STM32_SDMMC2)
 #  define SDIO_SLOTNO      1  /* SDMMC2 moves when SDMMC1 is present */
-#  define HAVE_EMMC_RO     1
+#  define HAVE_EMMC     1
 int stm32_emmc_initialize(void);
 #else
 #  define SDIO_SLOTNO      0
