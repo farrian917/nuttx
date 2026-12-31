@@ -53,8 +53,7 @@ static bool valid_range(uint32_t sectors, int64_t first, uint32_t count)
 
 static bool valid_switch(unsigned int index, unsigned int value)
 {
-  return (index == 183 && (value == 1 || value == 2)) ||
-         (index == 185 && value == 1);
+  return (index == 183 || index == 185) && value == 1;
 }
 
 static int command(uint32_t cmd, uint32_t arg, uint32_t *out)
@@ -227,10 +226,16 @@ static const struct block_operations g_ro =
 
 /* Compare the same 8 KiB at each bus setting, including the last LBA. */
 
-static int verify_bus(unsigned int width, unsigned int mhz, uint8_t *ref)
+static int verify_bus(bool baseline, unsigned int mhz, uint8_t *ref)
 {
+  if ((getreg32(EMMC_CLK) & STM32_SDMMC_CLKCR_WIDBUS_MASK) !=
+      STM32_SDMMC_CLKCR_WIDBUS_D4)
+    {
+      return -EIO;
+    }
+
   CHECK(receive(MMCSD_CMD18, g_sectors - EMMC_CHUNK, EMMC_CHUNK));
-  if (width == 1)
+  if (baseline)
     {
       memcpy(ref, g_dma, sizeof(g_dma));
     }
@@ -246,8 +251,8 @@ static int verify_bus(unsigned int width, unsigned int mhz, uint8_t *ref)
       return -EILSEQ;
     }
 
-  syslog(LOG_INFO, "eMMC %u-bit %u MHz IDMA OK CLKCR=%08lx\n",
-         width, mhz, (unsigned long)getreg32(EMMC_CLK));
+  syslog(LOG_INFO, "eMMC 4-bit %u MHz IDMA OK CLKCR=%08lx\n",
+         mhz, (unsigned long)getreg32(EMMC_CLK));
   return 0;
 }
 
@@ -257,13 +262,8 @@ static int probe(uint8_t *ref)
   uint32_t csd[4];
   uint32_t ocr = 0;
   uint8_t types;
-  unsigned int width = 4;
-  unsigned int idle = 0;
   int ret;
-  static const uint32_t upper[4] =
-  {
-    GPIO_SDMMC1_D4, GPIO_SDMMC1_D5, GPIO_SDMMC1_D6, GPIO_SDMMC1_D7
-  };
+
   g_host = sdio_initialize(0);
   if (g_host == NULL)
     {
@@ -273,10 +273,6 @@ static int probe(uint8_t *ref)
   CHECK(SDIO_ATTACH(g_host));
   SDIO_CLOCK(g_host, CLOCK_IDMODE);
   stm32_configgpio(GPIO_SDMMC1_CMD | GPIO_OPENDRAIN);
-  stm32_configgpio(GPIO_SDMMC1_D4 | GPIO_PULLUP);
-  stm32_configgpio(GPIO_SDMMC1_D5 | GPIO_PULLUP);
-  stm32_configgpio(GPIO_SDMMC1_D6 | GPIO_PULLUP);
-  stm32_configgpio(GPIO_SDMMC1_D7 | GPIO_PULLUP);
   usleep(5000);
   CHECK(command(MMCSD_CMD0, 0, NULL));
   for (int i = 0; i < 500 && !(ocr & 0x80000000u); i++)
@@ -312,74 +308,22 @@ static int probe(uint8_t *ref)
       return -ENODEV;
     }
 
-  CHECK(verify_bus(1, 24, ref));
   CHECK(change_mode(183, 1));
   SDIO_WIDEBUS(g_host, true);
-  CHECK(verify_bus(4, 24, ref));
-  /* A stuck data lane can read all zeroes including the lane CRC.
-   * Check idle levels as weakly pulled inputs before widening the bus.
-   */
+  CHECK(verify_bus(true, 24, ref));
 
-  for (int i = 0; i < 4; i++)
-    {
-      stm32_configgpio((upper[i] & (GPIO_PORT_MASK | GPIO_PIN_MASK)) |
-                       GPIO_INPUT | GPIO_PULLUP);
-    }
-
-  usleep(2000);
-  for (int i = 0; i < 4; i++)
-    {
-      if (stm32_gpioread(upper[i]))
-        {
-          idle |= 1u << (4 + i);
-        }
-    }
-
-  syslog(LOG_INFO, "eMMC DAT7:4 idle=%02x (expect f0)\n", idle);
-  if (idle == 0xf0)
-    {
-      for (int i = 0; i < 4; i++)
-        {
-          stm32_configgpio(upper[i] | GPIO_PULLUP);
-        }
-
-      modifyreg32(EMMC_CLK, STM32_SDMMC_CLKCR_CLKDIV_MASK, 20);
-      CHECK(change_mode(183, 2));
-      modifyreg32(EMMC_CLK, STM32_SDMMC_CLKCR_WIDBUS_MASK,
-                  STM32_SDMMC_CLKCR_WIDBUS_D8);
-      ret = verify_bus(8, 6, ref);
-      if (ret == 0)
-        {
-          modifyreg32(EMMC_CLK, STM32_SDMMC_CLKCR_CLKDIV_MASK, 5);
-          ret = verify_bus(8, 24, ref);
-        }
-
-      if (ret == 0)
-        {
-          width = 8;
-        }
-      else
-        {
-          syslog(LOG_ERR, "eMMC x8 rejected: %d; retry x4\n", ret);
-          modifyreg32(EMMC_CLK, STM32_SDMMC_CLKCR_CLKDIV_MASK, 20);
-          CHECK(ready());
-          CHECK(change_mode(183, 1));
-          SDIO_WIDEBUS(g_host, true);
-          modifyreg32(EMMC_CLK, STM32_SDMMC_CLKCR_CLKDIV_MASK, 5);
-          CHECK(verify_bus(4, 24, ref));
-        }
-    }
+  /* Board routing limits eMMC to DAT0-DAT3. Only timing may change. */
 
   if (types & 2)
     {
       CHECK(change_mode(185, 1));
       modifyreg32(EMMC_CLK, STM32_SDMMC_CLKCR_CLKDIV_MASK, 3);
-      ret = verify_bus(width, 40, ref);
+      ret = verify_bus(false, 40, ref);
       if (ret < 0)
         {
           modifyreg32(EMMC_CLK, STM32_SDMMC_CLKCR_CLKDIV_MASK, 5);
           CHECK(ready());
-          CHECK(verify_bus(width, 24, ref));
+          CHECK(verify_bus(false, 24, ref));
         }
     }
 

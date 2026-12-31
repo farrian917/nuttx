@@ -8,10 +8,9 @@ There is no write, raw ioctl, partition switch or format path. No eMMC data
 is mounted or used by the game. Keep external CMD/CLK and nRST pull-ups.
 
 Boot compares the last 8 KiB and stable EXT_CSD bytes across bus settings.
-The upper lanes must idle high with weak pulls before an 8-bit attempt.
-Expected mask f0. A b0 result means PC6/DAT6 reads low; check the schematic,
-continuity, and loading before trying x8. A low lane can cause wrong reads
-with no CRC indication. Do not bypass the check. HS SDR uses PLL1Q/6.
+The module schematic limits SDMMC1 to DAT0-DAT3. Identification and the
+initial EXT_CSD read use one line. All user-area reads use four bits.
+Never configure DAT4-DAT7 or issue BUS_WIDTH=2. HS SDR uses PLL1Q/6.
 
 Run `cat /dev/emmcbench` from NSH with microSD unmounted. For each device:
 `seq_us` times 128 consecutive 8 KiB reads (1 MiB); `rand_us` is the total

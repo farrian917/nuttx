@@ -127,10 +127,6 @@ int stm32_bringup(void)
   stm32_configgpio(GPIO_SDMMC1_D1_FLOAT);
   stm32_configgpio(GPIO_SDMMC1_D2_FLOAT);
   stm32_configgpio(GPIO_SDMMC1_D3_FLOAT);
-  stm32_configgpio(GPIO_SDMMC1_D4_FLOAT);
-  stm32_configgpio(GPIO_SDMMC1_D5_FLOAT);
-  stm32_configgpio(GPIO_SDMMC1_D6_FLOAT);
-  stm32_configgpio(GPIO_SDMMC1_D7_FLOAT);
 #endif
 
 
